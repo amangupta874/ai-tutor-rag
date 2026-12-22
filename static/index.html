@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Tutor — Local RAG + Images</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+      max-width: 780px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 1.5rem;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    }
+    h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+    .sub { margin: 0 0 1.25rem; font-size: 0.9rem; color: #64748b; }
+    .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+    button {
+      background: #4f46e5;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 0.55rem 1rem;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    input[type="text"] {
+      flex: 1;
+      min-width: 220px;
+      padding: 0.6rem 0.8rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 0.95rem;
+    }
+    #st { font-size: 0.85rem; color: #475569; }
+    #log {
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+      border-radius: 10px;
+      min-height: 320px;
+      max-height: 55vh;
+      overflow-y: auto;
+      padding: 1rem;
+      margin: 1rem 0;
+    }
+    .u {
+      background: #eef2ff;
+      color: #1e1b4b;
+      padding: 0.6rem 0.85rem;
+      border-radius: 10px;
+      margin: 0.5rem 0 0.5rem auto;
+      max-width: 85%;
+    }
+    .a {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      padding: 0.7rem 0.9rem;
+      border-radius: 10px;
+      margin: 0.5rem 0;
+      max-width: 90%;
+      white-space: pre-wrap;
+      line-height: 1.5;
+    }
+    .a img {
+      max-width: 100%;
+      max-height: 260px;
+      display: block;
+      margin-top: 0.65rem;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 0.25rem;
+      background: #fff;
+    }
+    .meta { display: block; margin-top: 0.4rem; font-size: 0.78rem; color: #64748b; }
+    .err { color: #b91c1c; font-weight: 500; }
+    details.gallery {
+      margin-top: 0.75rem;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 0.5rem 0.75rem;
+      background: #f8fafc;
+    }
+    details.gallery summary {
+      cursor: pointer;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: #4f46e5;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+      gap: 0.75rem;
+      margin-top: 0.75rem;
+    }
+    .tile {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 0.5rem;
+      font-size: 0.75rem;
+      color: #475569;
+    }
+    .tile img {
+      width: 100%;
+      height: 120px;
+      object-fit: contain;
+      display: block;
+      margin-bottom: 0.4rem;
+      background: #fff;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>AI Tutor</h1>
+    <p class="sub">Local RAG Chatbot with Automatic Diagram Retrieval (Ollama: <code>llama3.2:3b</code> + <code>mxbai-embed-large</code>)</p>
+
+    <div class="row">
+      <input type="file" id="f" accept="application/pdf,.pdf">
+      <button id="up">Upload PDF</button>
+      <span id="st">No PDF uploaded yet.</span>
+    </div>
+
+    <details id="galleryBox" class="gallery" style="display:none;">
+      <summary id="galleryTitle">Extracted Diagrams</summary>
+      <div id="galleryGrid" class="grid"></div>
+    </details>
+
+    <div id="log"></div>
+
+    <div class="row">
+      <input type="text" id="q" placeholder="Ask a question about your uploaded chapter..." disabled maxlength="500">
+      <button id="go" disabled>Send</button>
+    </div>
+  </div>
+
+<script>
+let topic = null;
+const $ = id => document.getElementById(id);
+const log = $('log');
+
+// IMPORTANT: LLM output is untrusted text. Always escape it before inserting into innerHTML (XSS protection).
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function add(cls, html) {
+  const d = document.createElement('div');
+  d.className = cls;
+  d.innerHTML = html;
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+  return d;
+}
+
+$('up').onclick = async () => {
+  const f = $('f').files[0];
+  if (!f) { $('st').textContent = 'Choose a PDF first.'; return; }
+  $('up').disabled = true;
+  $('st').textContent = 'Processing... (extracting & embedding chunks with Ollama)';
+  const fd = new FormData();
+  fd.append('file', f);
+  try {
+    const r = await fetch('/upload', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || r.status);
+    topic = j.topicId;
+    const imgCount = typeof j.images === 'number' ? `, ${j.images} diagrams` : '';
+    $('st').textContent = `Ready: ${j.pages} pages, ${j.chunks} chunks${imgCount} (topicId: ${topic})`;
+    $('q').disabled = $('go').disabled = false;
+    loadGallery(topic);
+    $('q').focus();
+  } catch (e) {
+    $('st').innerHTML = '<span class="err">' + esc(e.message) + '</span>';
+  }
+  $('up').disabled = false;
+};
+
+async function send() {
+  const q = $('q').value.trim();
+  if (!q || !topic) return;
+  $('q').value = '';
+  $('go').disabled = true;
+  add('u', '<b>You:</b> ' + esc(q));
+  const w = add('a', 'Thinking...');
+  try {
+    const r = await fetch('/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ topicId: topic, question: q })
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'Invalid request');
+
+    let html = esc(j.answer);
+    if (j.image) {
+      if (j.image.available) {
+        html += `<img src="${esc(j.image.url)}" alt="${esc(j.image.title)}">`;
+      }
+      html += `<span class="meta">Diagram: ${esc(j.image.title)} (score: ${esc(j.image.score)})${j.image.available ? '' : ' — PNG missing in static/images/'}</span>`;
+    }
+    if (Array.isArray(j.sources) && j.sources.length) {
+      const refs = j.sources.map(s => `${esc(s.chunk)} (p.${esc(s.pages.join('-'))}, ${esc(s.score)})`).join(' · ');
+      html += `<span class="meta">Sources: ${refs}</span>`;
+    }
+    w.innerHTML = html;
+  } catch (e) {
+    w.innerHTML = '<span class="err">Error: ' + esc(e.message) + '</span>';
+  }
+  $('go').disabled = false;
+  $('q').focus();
+}
+
+async function loadGallery(topicId) {
+  const box = $('galleryBox');
+  const grid = $('galleryGrid');
+  try {
+    const r = await fetch('/images/' + encodeURIComponent(topicId));
+    if (!r.ok) { box.style.display = 'none'; return; }
+    const items = await r.json();
+    const valid = items.filter(it => it.available && it.url);
+    if (!valid.length) { box.style.display = 'none'; return; }
+    $('galleryTitle').textContent = `Extracted Diagrams (${valid.length}) — click to view all`;
+    grid.innerHTML = valid.map(it =>
+      `<div class="tile"><img src="${esc(it.url)}" alt="${esc(it.title)}"><div><b>${it.page ? 'p.' + esc(it.page) + ' · ' : ''}</b>${esc(it.title)}</div></div>`
+    ).join('');
+    box.style.display = 'block';
+  } catch {
+    box.style.display = 'none';
+  }
+}
+
+$('go').onclick = send;
+$('q').onkeydown = e => { if (e.key === 'Enter') send(); };
+</script>
+</body>
+</html>
