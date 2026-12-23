@@ -198,6 +198,7 @@ ai-tutor-rag/
 │   └── eval.py          # Golden-set accuracy runner
 ├── tests/
 │   └── golden.json      # 20-question evaluation set (in-scope, refusal, injection, diagrams)
+├── TEST_QUESTIONS.md    # Ready-to-run manual test checklist for demos & reviews
 ├── requirements.txt
 └── README.md
 ```
