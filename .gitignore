@@ -5,3 +5,6 @@ data/*/
 __pycache__/
 *.pyc
 .DS_Store
+
+# Assignment handouts (kept locally only)
+*.pdf
