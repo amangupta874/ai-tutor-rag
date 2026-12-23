@@ -8,6 +8,8 @@
 
 A **100% local, zero-Docker, zero-API-cost** Retrieval-Augmented Generation (RAG) study assistant that ingests **any** textbook/chapter PDF, answers questions strictly from the uploaded content with page/section citations, refuses out-of-scope or prompt-injection queries **before** calling the LLM, and automatically extracts, crops, and displays relevant diagrams inline — with zero PNG clutter stored on disk.
 
+> 🎥 **[Watch the Demo Video](https://drive.google.com/file/d/1I1Vt0nfOfNiTcDVheN4sm_sp765HABPS/view?usp=sharing)**
+
 ---
 
 ## Why This Project Exists
